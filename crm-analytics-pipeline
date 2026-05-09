@@ -1,0 +1,111 @@
+-- =============================================================
+-- Layer:       Silver
+-- Table:       unified_campaign_performance
+-- Description: Consolidates multi-channel campaign performance
+--              data from bronze sources into a single, analytics-
+--              ready table with a standardized schema.
+--
+-- Sources:     Push, Email Marketing, Web Push, SMS, Architect
+--              (journey-based automation)
+--
+-- Load mode:   CREATE OR REPLACE (full refresh, scheduled daily)
+-- =============================================================
+
+CREATE OR REPLACE TABLE `{project}.silver.unified_campaign_performance` AS
+
+-- -------------------------
+-- PUSH
+-- Note: Push does not expose Sent or Clicks at campaign level.
+-- -------------------------
+SELECT
+  extract_date_end                  AS extraction_date,
+  data                              AS send_date,
+  'PUSH'                            AS channel,
+  campaign_name                     AS campaign_name,
+  SAFE_CAST(delivered  AS FLOAT64)  AS delivered,
+  NULL                              AS sent,
+  SAFE_CAST(opens      AS FLOAT64)  AS opens,
+  NULL                              AS clicks
+FROM `{project}.bronze.db_push`
+
+UNION ALL
+
+-- -------------------------
+-- EMAIL MARKETING
+-- -------------------------
+SELECT
+  extract_date_end                    AS extraction_date,
+  data                                AS send_date,
+  'EMAIL MARKETING'                   AS channel,
+  campaign_name                       AS campaign_name,
+  SAFE_CAST(delivered    AS FLOAT64)  AS delivered,
+  SAFE_CAST(sent         AS FLOAT64)  AS sent,
+  SAFE_CAST(total_opens  AS FLOAT64)  AS opens,
+  SAFE_CAST(total_clicks AS FLOAT64)  AS clicks
+FROM `{project}.bronze.db_email`
+
+UNION ALL
+
+-- -------------------------
+-- WEB PUSH
+-- Note: Web Push does not expose Opens at campaign level.
+-- -------------------------
+SELECT
+  extract_date_end                  AS extraction_date,
+  data                              AS send_date,
+  'WEB PUSH'                        AS channel,
+  campaign                          AS campaign_name,
+  SAFE_CAST(delivered AS FLOAT64)   AS delivered,
+  SAFE_CAST(sent      AS FLOAT64)   AS sent,
+  NULL                              AS opens,
+  SAFE_CAST(clicks    AS FLOAT64)   AS clicks
+FROM `{project}.bronze.db_webpush`
+
+UNION ALL
+
+-- -------------------------
+-- SMS
+-- Note: SMS does not expose Opens at campaign level.
+-- -------------------------
+SELECT
+  extract_date_end                  AS extraction_date,
+  data                              AS send_date,
+  'SMS'                             AS channel,
+  campaign                          AS campaign_name,
+  SAFE_CAST(delivered AS FLOAT64)   AS delivered,
+  SAFE_CAST(sent      AS FLOAT64)   AS sent,
+  NULL                              AS opens,
+  SAFE_CAST(clicks    AS FLOAT64)   AS clicks
+FROM `{project}.bronze.db_sms`
+
+UNION ALL
+
+-- -------------------------
+-- ARCHITECT (Journey Automation)
+-- Journeys are reclassified into their actual channel based on
+-- naming conventions defined by the CRM team:
+--   [PUSH] / ps_ → Push
+--   [EMAIL] / em_ → Email Marketing
+--   ss_          → SMS
+--   we_          → Web Push
+-- Journeys with no recognized prefix are kept as 'ARCHITECT'
+-- to preserve traceability of automated multi-step flows.
+-- Note: send_date is NULL — Architect exports do not include
+--       a campaign-level send date.
+-- -------------------------
+SELECT
+  extract_date_end                    AS extraction_date,
+  NULL                                AS send_date,
+  CASE
+    WHEN STARTS_WITH(journey_name, '[PUSH]')  OR STARTS_WITH(journey_name, 'ps_') THEN 'PUSH'
+    WHEN STARTS_WITH(journey_name, '[EMAIL]') OR STARTS_WITH(journey_name, 'em_') THEN 'EMAIL MARKETING'
+    WHEN STARTS_WITH(journey_name, 'ss_')                                          THEN 'SMS'
+    WHEN STARTS_WITH(journey_name, 'we_')                                          THEN 'WEB PUSH'
+    ELSE 'ARCHITECT'
+  END                                 AS channel,
+  journey_name                        AS campaign_name,
+  SAFE_CAST(delivered    AS FLOAT64)  AS delivered,
+  SAFE_CAST(sent         AS FLOAT64)  AS sent,
+  SAFE_CAST(total_opens  AS FLOAT64)  AS opens,
+  SAFE_CAST(total_clicks AS FLOAT64)  AS clicks
+FROM `{project}.bronze.db_architect`
